@@ -1,0 +1,1614 @@
+<!doctype html>
+<html lang="en" style="background:#0B0C0E">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0C0E" />
+  <meta name="description" content="GHISA — fast, local-first workout tracking. Templates, one-tap set logging, auto rest timer, PR detection, 1RM calculator and progression charts." />
+  <title>GHISA · Workout Tracker</title>
+
+  <!-- Persist to the browser so workouts survive reloads on GitHub Pages.
+       Mirrors the storage adapter the app expects (get / set / delete),
+       so nothing in the app code needs to change. Swap this shim for a
+       Supabase/Firebase client later and the whole app syncs. -->
+  <script>
+    window.storage = {
+      get: async (key) => { const v = localStorage.getItem(key); return v === null ? null : { key, value: v }; },
+      set: async (key, value) => { localStorage.setItem(key, value); return { key, value }; },
+      delete: async (key) => { localStorage.removeItem(key); return { key, deleted: true }; }
+    };
+  </script>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "react": "https://esm.sh/react@18.3.1",
+      "react/jsx-runtime": "https://esm.sh/react@18.3.1/jsx-runtime?external=react",
+      "react-dom": "https://esm.sh/react-dom@18.3.1?external=react",
+      "react-dom/client": "https://esm.sh/react-dom@18.3.1/client?external=react",
+      "recharts": "https://esm.sh/recharts@2.12.7?external=react,react-dom",
+      "lucide-react": "https://esm.sh/lucide-react@0.383.0?external=react"
+    }
+  }
+  </script>
+  <style>
+    html,body{margin:0;background:#0B0C0E;min-height:100%}
+    #boot{color:#F97316;font:800 20px 'Helvetica Neue',Arial,sans-serif;letter-spacing:-.02em;
+          display:flex;align-items:center;justify-content:center;height:100vh}
+  </style>
+</head>
+<body>
+  <div id="root"><div id="boot">GHISA</div></div>
+  <noscript><p style="color:#8E9095;text-align:center;font-family:sans-serif;padding:40px">This app needs JavaScript enabled.</p></noscript>
+
+  <script src="https://unpkg.com/@babel/standalone@7.25.6/babel.min.js"></script>
+  <script type="text/babel" data-type="module" data-presets="react">
+import React, { useState, useEffect, useRef, useMemo, createContext, useContext } from "react";
+import {
+  Dumbbell, Timer, Plus, Check, X, Search, TrendingUp, Flame, Clock,
+  History, Home, MoreHorizontal, Trash2, Play, SkipForward, Link2,
+  Calculator, Settings, Zap, Trophy, Pencil, ArrowLeft, Minus, Library,
+  ChevronRight, Sparkles, Repeat, CalendarDays
+} from "lucide-react";
+import {
+  ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip
+} from "recharts";
+
+/* ------------------------------------------------------------------ */
+/* GHISA — fast, local-first workout tracking                          */
+/* Design: forged-iron dark UI, chalk text, ember accent, Archivo/Inter */
+/* ------------------------------------------------------------------ */
+
+const T = {
+  bg: "#0B0C0E",
+  surface: "#141518",
+  surface2: "#1B1D21",
+  border: "#26272B",
+  text: "#F4F4F5",
+  muted: "#8E9095",
+  ember: "#F97316",
+  emberSoft: "rgba(249,115,22,0.12)",
+  gold: "#FBBF24",
+  goldSoft: "rgba(251,191,36,0.14)",
+  green: "#34D399",
+};
+
+const CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap');
+.gh-root { font-family:'Inter',system-ui,sans-serif; -webkit-font-smoothing:antialiased; }
+.gh-root * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+.gh-display { font-family:'Archivo',sans-serif; letter-spacing:-0.02em; }
+.tnum { font-variant-numeric: tabular-nums; }
+.no-scrollbar::-webkit-scrollbar { display:none }
+.no-scrollbar { scrollbar-width:none }
+.gh-root input[type=number]::-webkit-inner-spin-button,
+.gh-root input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; margin:0 }
+.gh-root input[type=number] { -moz-appearance:textfield }
+@keyframes gh-rise { from { opacity:0; transform:translateY(10px) } to { opacity:1; transform:none } }
+.gh-rise { animation: gh-rise .35s cubic-bezier(.2,.8,.2,1) both }
+@keyframes gh-sheet { from { transform:translateY(100%) } to { transform:none } }
+.gh-sheet { animation: gh-sheet .32s cubic-bezier(.2,.9,.25,1) both }
+@keyframes gh-fade { from { opacity:0 } to { opacity:1 } }
+.gh-fade { animation: gh-fade .2s ease both }
+@keyframes gh-pop { 0% { transform:scale(.5); opacity:0 } 65% { transform:scale(1.12) } 100% { transform:scale(1); opacity:1 } }
+.gh-pop { animation: gh-pop .45s cubic-bezier(.2,.9,.3,1.3) both }
+@keyframes gh-ring { 0% { box-shadow:0 0 0 0 rgba(249,115,22,.45) } 100% { box-shadow:0 0 0 14px rgba(249,115,22,0) } }
+.gh-ring { animation: gh-ring .6s ease-out }
+@media (prefers-reduced-motion: reduce) {
+  .gh-rise, .gh-sheet, .gh-fade, .gh-pop, .gh-ring { animation: none }
+}
+`;
+
+/* ----------------------------- seed data ----------------------------- */
+
+const MUSCLES = ["Chest", "Back", "Legs", "Shoulders", "Arms", "Core"];
+
+const LIB = [
+  ["bench-press", "Bench Press", "Chest", "Barbell"],
+  ["incline-bench", "Incline Bench Press", "Chest", "Barbell"],
+  ["incline-db-press", "Incline Dumbbell Press", "Chest", "Dumbbell"],
+  ["db-bench", "Dumbbell Bench Press", "Chest", "Dumbbell"],
+  ["chest-fly", "Cable Chest Fly", "Chest", "Cable"],
+  ["dip", "Dip", "Chest", "Bodyweight"],
+  ["push-up", "Push-Up", "Chest", "Bodyweight"],
+  ["deadlift", "Deadlift", "Back", "Barbell"],
+  ["barbell-row", "Barbell Row", "Back", "Barbell"],
+  ["lat-pulldown", "Lat Pulldown", "Back", "Cable"],
+  ["pull-up", "Pull-Up", "Back", "Bodyweight"],
+  ["seated-row", "Seated Cable Row", "Back", "Cable"],
+  ["db-row", "Dumbbell Row", "Back", "Dumbbell"],
+  ["face-pull", "Face Pull", "Back", "Cable"],
+  ["squat", "Back Squat", "Legs", "Barbell"],
+  ["front-squat", "Front Squat", "Legs", "Barbell"],
+  ["rdl", "Romanian Deadlift", "Legs", "Barbell"],
+  ["leg-press", "Leg Press", "Legs", "Machine"],
+  ["leg-curl", "Leg Curl", "Legs", "Machine"],
+  ["leg-extension", "Leg Extension", "Legs", "Machine"],
+  ["bulgarian-split", "Bulgarian Split Squat", "Legs", "Dumbbell"],
+  ["lunge", "Walking Lunge", "Legs", "Dumbbell"],
+  ["hip-thrust", "Hip Thrust", "Legs", "Barbell"],
+  ["calf-raise", "Standing Calf Raise", "Legs", "Machine"],
+  ["ohp", "Overhead Press", "Shoulders", "Barbell"],
+  ["db-shoulder-press", "Dumbbell Shoulder Press", "Shoulders", "Dumbbell"],
+  ["lateral-raise", "Lateral Raise", "Shoulders", "Dumbbell"],
+  ["rear-delt-fly", "Rear Delt Fly", "Shoulders", "Dumbbell"],
+  ["upright-row", "Upright Row", "Shoulders", "Cable"],
+  ["bicep-curl", "Dumbbell Curl", "Arms", "Dumbbell"],
+  ["barbell-curl", "Barbell Curl", "Arms", "Barbell"],
+  ["hammer-curl", "Hammer Curl", "Arms", "Dumbbell"],
+  ["preacher-curl", "Preacher Curl", "Arms", "Machine"],
+  ["triceps-pushdown", "Triceps Pushdown", "Arms", "Cable"],
+  ["skull-crusher", "Skull Crusher", "Arms", "Barbell"],
+  ["overhead-extension", "Overhead Triceps Extension", "Arms", "Cable"],
+  ["plank", "Plank", "Core", "Bodyweight"],
+  ["cable-crunch", "Cable Crunch", "Core", "Cable"],
+  ["hanging-leg-raise", "Hanging Leg Raise", "Core", "Bodyweight"],
+  ["ab-wheel", "Ab Wheel Rollout", "Core", "Bodyweight"],
+].map(([id, name, muscle, equipment]) => ({ id, name, muscle, equipment, custom: false }));
+
+const SEED_TEMPLATES = [
+  {
+    id: "tpl-push", name: "Push Day",
+    items: [
+      { exerciseId: "bench-press", sets: 4 },
+      { exerciseId: "ohp", sets: 3 },
+      { exerciseId: "incline-db-press", sets: 3 },
+      { exerciseId: "lateral-raise", sets: 3 },
+      { exerciseId: "triceps-pushdown", sets: 3 },
+    ],
+  },
+  {
+    id: "tpl-pull", name: "Pull Day",
+    items: [
+      { exerciseId: "deadlift", sets: 3 },
+      { exerciseId: "barbell-row", sets: 3 },
+      { exerciseId: "lat-pulldown", sets: 3 },
+      { exerciseId: "face-pull", sets: 3 },
+      { exerciseId: "bicep-curl", sets: 3 },
+    ],
+  },
+  {
+    id: "tpl-legs", name: "Leg Day",
+    items: [
+      { exerciseId: "squat", sets: 4 },
+      { exerciseId: "rdl", sets: 3 },
+      { exerciseId: "leg-press", sets: 3 },
+      { exerciseId: "leg-curl", sets: 3 },
+      { exerciseId: "calf-raise", sets: 3 },
+    ],
+  },
+];
+
+/* ------------------------------ utils ------------------------------ */
+
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+const DAY = 86400000;
+
+const epley = (w, r) => {
+  const weight = Number(w) || 0, reps = Number(r) || 0;
+  if (weight <= 0 || reps <= 0) return 0;
+  if (reps === 1) return weight;
+  return weight * (1 + reps / 30);
+};
+
+const round1 = (n) => Math.round(n * 10) / 10;
+const round2p5 = (n) => Math.round(n / 2.5) * 2.5;
+
+function fmtVol(v) {
+  if (v >= 1000000) return (v / 1000000).toFixed(1) + "M";
+  if (v >= 10000) return Math.round(v / 1000) + "k";
+  if (v >= 1000) return (v / 1000).toFixed(1) + "k";
+  return String(Math.round(v));
+}
+
+function fmtDur(min) {
+  const m = Math.round(min);
+  if (m < 60) return m + "m";
+  return Math.floor(m / 60) + "h " + (m % 60) + "m";
+}
+
+function fmtDate(ts) {
+  return new Date(ts).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+}
+function fmtDateShort(ts) {
+  return new Date(ts).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+function fmtClock(sec) {
+  const s = Math.max(0, Math.round(sec));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+
+function mondayOf(ts) {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  const shift = (d.getDay() + 6) % 7;
+  return d.getTime() - shift * DAY;
+}
+
+function weekStreak(workouts) {
+  if (!workouts.length) return 0;
+  const weeks = new Set(workouts.map((w) => mondayOf(w.startedAt)));
+  let cur = mondayOf(Date.now());
+  let streak = 0;
+  if (!weeks.has(cur)) cur -= 7 * DAY;
+  while (weeks.has(cur)) { streak += 1; cur -= 7 * DAY; }
+  return streak;
+}
+
+function periodStart(period) {
+  const now = new Date();
+  if (period === "week") return mondayOf(now.getTime());
+  if (period === "month") return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  if (period === "year") return new Date(now.getFullYear(), 0, 1).getTime();
+  return 0;
+}
+
+function workoutTotals(entries) {
+  let sets = 0, reps = 0, volume = 0;
+  entries.forEach((e) => e.sets.forEach((s) => {
+    if (!s.done) return;
+    sets += 1;
+    reps += Number(s.reps) || 0;
+    volume += (Number(s.weight) || 0) * (Number(s.reps) || 0);
+  }));
+  return { sets, reps, volume };
+}
+
+function suggestName() {
+  const h = new Date().getHours();
+  if (h < 11) return "Morning Workout";
+  if (h < 17) return "Afternoon Workout";
+  return "Evening Workout";
+}
+
+/* PR detection against saved history (warmups excluded) */
+function historyMaxes(workouts, exerciseId) {
+  let maxW = 0, maxE = 0, maxR = 0, sessions = 0;
+  workouts.forEach((w) => {
+    let hit = false;
+    w.entries.forEach((e) => {
+      if (e.exerciseId !== exerciseId) return;
+      e.sets.forEach((s) => {
+        if (s.type === "W") return;
+        hit = true;
+        maxW = Math.max(maxW, Number(s.weight) || 0);
+        maxE = Math.max(maxE, epley(s.weight, s.reps));
+        maxR = Math.max(maxR, Number(s.reps) || 0);
+      });
+    });
+    if (hit) sessions += 1;
+  });
+  return { maxW, maxE, maxR, sessions };
+}
+
+function detectPRs(workouts, exerciseId, weight, reps, type) {
+  if (type === "W") return [];
+  const { maxW, maxE, maxR } = historyMaxes(workouts, exerciseId);
+  if (maxW === 0 && maxE === 0 && maxR === 0) return []; // no history yet
+  const prs = [];
+  if (weight > maxW) prs.push("Weight");
+  if (epley(weight, reps) > maxE + 0.01) prs.push("1RM");
+  if (reps > maxR) prs.push("Reps");
+  return prs;
+}
+
+/* --------------------------- demo data --------------------------- */
+
+function makeDemoWorkouts() {
+  const plans = [
+    { name: "Push Day", day: 0, items: [["bench-press", 4, 67.5], ["ohp", 3, 40], ["incline-db-press", 3, 24], ["lateral-raise", 3, 10], ["triceps-pushdown", 3, 25]] },
+    { name: "Pull Day", day: 2, items: [["deadlift", 3, 115], ["barbell-row", 3, 65], ["lat-pulldown", 3, 60], ["face-pull", 3, 20], ["bicep-curl", 3, 12]] },
+    { name: "Leg Day", day: 4, items: [["squat", 4, 87.5], ["rdl", 3, 80], ["leg-press", 3, 140], ["leg-curl", 3, 45], ["calf-raise", 3, 60]] },
+  ];
+  const workouts = [];
+  const thisMonday = mondayOf(Date.now());
+  for (let week = 8; week >= 1; week--) {
+    plans.forEach((plan) => {
+      const start = thisMonday - week * 7 * DAY + plan.day * DAY + 18 * 3600000;
+      if (start > Date.now()) return;
+      const entries = plan.items.map(([exId, nSets, base]) => {
+        const prog = (8 - week) * (base >= 60 ? 2.5 : 1);
+        const sets = [];
+        for (let i = 0; i < nSets; i++) {
+          const drop = i === nSets - 1 ? 0.95 : 1;
+          const weight = round2p5((base + prog) * drop + (Math.random() < 0.3 ? 2.5 : 0));
+          const reps = 8 + Math.floor(Math.random() * 3) - (i === 0 ? 0 : Math.floor(Math.random() * 2));
+          sets.push({ id: uid(), type: "N", weight, reps: Math.max(5, reps), done: true, prs: [] });
+        }
+        return { id: uid(), exerciseId: exId, supersetGroup: null, sets };
+      });
+      const totals = workoutTotals(entries);
+      workouts.push({
+        id: uid(), name: plan.name, startedAt: start,
+        duration: 52 + Math.floor(Math.random() * 22),
+        entries, ...totals, prCount: 0,
+      });
+    });
+  }
+  return workouts;
+}
+
+/* --------------------------- persistence --------------------------- */
+
+const STORE_KEY = "ghisa:v1";
+const memoryStore = { value: null };
+
+async function loadPersisted() {
+  try {
+    if (typeof window !== "undefined" && window.storage) {
+      const res = await window.storage.get(STORE_KEY);
+      if (res && res.value) return JSON.parse(res.value);
+    }
+  } catch (e) { /* key missing or storage unavailable */ }
+  return memoryStore.value ? JSON.parse(memoryStore.value) : null;
+}
+
+function persist(payload) {
+  const json = JSON.stringify(payload);
+  memoryStore.value = json;
+  try {
+    if (typeof window !== "undefined" && window.storage) {
+      window.storage.set(STORE_KEY, json).catch(() => {});
+    }
+  } catch (e) { /* in-memory fallback already holds it */ }
+}
+
+function defaultData() {
+  return {
+    exercises: LIB,
+    templates: SEED_TEMPLATES,
+    workouts: [],
+    settings: { restSec: 90, unit: "kg" },
+  };
+}
+
+const Ctx = createContext(null);
+const useApp = () => useContext(Ctx);
+
+/* --------------------------- primitives --------------------------- */
+
+function IconBtn({ children, onClick, style, label }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-label={label}
+      className="flex items-center justify-center rounded-xl transition-colors active:opacity-70"
+      style={{ width: 42, height: 42, background: T.surface2, color: T.text, ...style }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Segmented({ options, value, onChange }) {
+  return (
+    <div className="flex rounded-xl p-1" style={{ background: T.surface }}>
+      {options.map((o) => (
+        <button
+          key={o.value}
+          onClick={() => onChange(o.value)}
+          className="flex-1 rounded-lg py-1.5 text-sm font-semibold transition-colors"
+          style={value === o.value
+            ? { background: T.surface2, color: T.text, boxShadow: "0 1px 2px rgba(0,0,0,.4)" }
+            : { color: T.muted }}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Sheet({ open, onClose, children, full, title, right }) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col justify-end gh-fade" style={{ background: "rgba(0,0,0,.65)" }} onClick={onClose}>
+      <div
+        className={"gh-sheet flex flex-col overflow-hidden " + (full ? "rounded-none" : "rounded-t-3xl")}
+        style={{ background: T.bg, maxHeight: full ? "100%" : "88vh", height: full ? "100%" : "auto", borderTop: full ? "none" : `1px solid ${T.border}` }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {(title !== undefined) && (
+          <div className="flex items-center justify-between px-5 pt-4 pb-2 shrink-0">
+            <button onClick={onClose} className="flex items-center justify-center rounded-full" style={{ width: 36, height: 36, background: T.surface2, color: T.muted }} aria-label="Close">
+              <X size={18} />
+            </button>
+            <div className="gh-display text-base font-bold" style={{ color: T.text }}>{title}</div>
+            <div style={{ minWidth: 36 }} className="flex justify-end">{right || null}</div>
+          </div>
+        )}
+        <div className="overflow-y-auto no-scrollbar flex-1">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function ActionSheet({ open, onClose, title, actions }) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col justify-end gh-fade" style={{ background: "rgba(0,0,0,.65)" }} onClick={onClose}>
+      <div className="gh-sheet p-4 pb-8" onClick={(e) => e.stopPropagation()}>
+        <div className="rounded-2xl overflow-hidden" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+          {title && <div className="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-center" style={{ color: T.muted, borderBottom: `1px solid ${T.border}` }}>{title}</div>}
+          {actions.map((a, i) => (
+            <button
+              key={i}
+              onClick={() => { onClose(); a.onClick && a.onClick(); }}
+              className="w-full flex items-center gap-3 px-5 text-left text-base font-medium active:opacity-60"
+              style={{ height: 54, color: a.danger ? "#F87171" : T.text, borderBottom: i < actions.length - 1 ? `1px solid ${T.border}` : "none" }}
+            >
+              {a.icon}{a.label}
+            </button>
+          ))}
+        </div>
+        <button onClick={onClose} className="w-full mt-3 rounded-2xl font-semibold" style={{ height: 54, background: T.surface2, color: T.text }}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function BigButton({ children, onClick, tone = "ember", style }) {
+  const bg = tone === "ember" ? T.ember : tone === "ghost" ? T.surface2 : T.surface;
+  const color = tone === "ember" ? "#0B0C0E" : T.text;
+  return (
+    <button
+      onClick={onClick}
+      className="w-full flex items-center justify-center gap-2 rounded-2xl font-bold text-base transition-transform active:scale-95"
+      style={{ height: 54, background: bg, color, ...style }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function StatCard({ label, value, sub, delay }) {
+  return (
+    <div className="rounded-2xl p-4 gh-rise" style={{ background: T.surface, border: `1px solid ${T.border}`, animationDelay: (delay || 0) + "ms" }}>
+      <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: T.muted }}>{label}</div>
+      <div className="gh-display tnum text-2xl font-bold mt-1" style={{ color: T.text }}>{value}</div>
+      {sub && <div className="text-xs mt-0.5" style={{ color: T.muted }}>{sub}</div>}
+    </div>
+  );
+}
+
+function PRBadge({ label }) {
+  return (
+    <span className="gh-pop inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold" style={{ background: T.goldSoft, color: T.gold }}>
+      <Trophy size={11} /> {label}
+    </span>
+  );
+}
+
+const chartTip = {
+  contentStyle: { background: T.surface2, border: `1px solid ${T.border}`, borderRadius: 12, fontSize: 12, color: T.text },
+  labelStyle: { color: T.muted },
+  cursor: { fill: "rgba(255,255,255,0.04)" },
+};
+
+/* --------------------------- rest timer --------------------------- */
+
+function RestBar({ rest, onAdjust, onSkip }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, []);
+  if (!rest) return null;
+  const remaining = (rest.endsAt - now) / 1000;
+  if (remaining <= 0) return null;
+  const pct = Math.max(0, Math.min(1, remaining / rest.total));
+  return (
+    <div className="fixed left-0 right-0 z-40 px-4" style={{ bottom: 96 }}>
+      <div className="gh-rise rounded-2xl overflow-hidden shadow-lg" style={{ background: T.surface2, border: `1px solid ${T.border}` }}>
+        <div className="relative" style={{ height: 4, background: T.surface }}>
+          <div className="absolute left-0 top-0 bottom-0" style={{ width: pct * 100 + "%", background: T.ember, transition: "width .25s linear" }} />
+        </div>
+        <div className="flex items-center justify-between px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <Timer size={18} style={{ color: T.ember }} />
+            <span className="gh-display tnum text-xl font-bold" style={{ color: T.text }}>{fmtClock(remaining)}</span>
+            <span className="text-xs font-medium" style={{ color: T.muted }}>rest</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={() => onAdjust(-15)} className="rounded-lg px-3 text-sm font-bold" style={{ height: 36, background: T.surface, color: T.text }}>−15</button>
+            <button onClick={() => onAdjust(15)} className="rounded-lg px-3 text-sm font-bold" style={{ height: 36, background: T.surface, color: T.text }}>+15</button>
+            <button onClick={onSkip} className="rounded-lg px-3 flex items-center gap-1 text-sm font-bold" style={{ height: 36, background: T.ember, color: "#0B0C0E" }}>
+              <SkipForward size={14} /> Skip
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* --------------------------- 1RM calculator --------------------------- */
+
+function RMCalcSheet({ open, onClose }) {
+  const [w, setW] = useState("100");
+  const [r, setR] = useState("5");
+  const oneRM = epley(parseFloat(w), parseInt(r));
+  const rows = [1, 2, 3, 5, 8, 10, 12].map((reps) => ({
+    reps,
+    weight: oneRM > 0 ? round1(oneRM / (1 + reps / 30)) : 0,
+    pct: oneRM > 0 ? Math.round((1 / (1 + reps / 30)) * 100) : 0,
+  }));
+  return (
+    <Sheet open={open} onClose={onClose} title="1RM Calculator">
+      <div className="px-5 pb-8 pt-2">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-wider mb-1.5" style={{ color: T.muted }}>Weight (kg)</div>
+            <input type="number" inputMode="decimal" value={w} onChange={(e) => setW(e.target.value)}
+              className="w-full rounded-xl text-center gh-display tnum text-2xl font-bold outline-none"
+              style={{ height: 56, background: T.surface, color: T.text, border: `1px solid ${T.border}` }} />
+          </div>
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-wider mb-1.5" style={{ color: T.muted }}>Reps</div>
+            <input type="number" inputMode="numeric" value={r} onChange={(e) => setR(e.target.value)}
+              className="w-full rounded-xl text-center gh-display tnum text-2xl font-bold outline-none"
+              style={{ height: 56, background: T.surface, color: T.text, border: `1px solid ${T.border}` }} />
+          </div>
+        </div>
+        <div className="rounded-2xl mt-4 p-5 text-center" style={{ background: T.emberSoft, border: `1px solid rgba(249,115,22,.25)` }}>
+          <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: T.ember }}>Estimated 1RM · Epley</div>
+          <div className="gh-display tnum font-bold" style={{ color: T.text, fontSize: 44, lineHeight: 1.1 }}>
+            {oneRM > 0 ? round1(oneRM) : "—"}<span className="text-lg font-semibold" style={{ color: T.muted }}> kg</span>
+          </div>
+        </div>
+        <div className="rounded-2xl mt-4 overflow-hidden" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+          {rows.map((row, i) => (
+            <div key={row.reps} className="flex items-center justify-between px-4 py-2.5" style={{ borderBottom: i < rows.length - 1 ? `1px solid ${T.border}` : "none" }}>
+              <span className="text-sm font-semibold" style={{ color: T.text }}>{row.reps} {row.reps === 1 ? "rep" : "reps"}</span>
+              <span className="text-xs font-medium" style={{ color: T.muted }}>{row.pct}%</span>
+              <span className="tnum text-sm font-bold" style={{ color: T.text, minWidth: 70, textAlign: "right" }}>{row.weight > 0 ? row.weight + " kg" : "—"}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+/* --------------------------- exercise picker --------------------------- */
+
+function ExercisePicker({ open, onClose, onPick }) {
+  const { data, addCustomExercise } = useApp();
+  const [q, setQ] = useState("");
+  const [muscle, setMuscle] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newMuscle, setNewMuscle] = useState("Chest");
+
+  useEffect(() => { if (open) { setQ(""); setMuscle(null); setCreating(false); setNewName(""); } }, [open]);
+
+  const list = useMemo(() => {
+    const ql = q.trim().toLowerCase();
+    return data.exercises
+      .filter((e) => (!muscle || e.muscle === muscle) && (!ql || e.name.toLowerCase().includes(ql)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [data.exercises, q, muscle]);
+
+  const create = () => {
+    const name = newName.trim();
+    if (!name) return;
+    const ex = { id: "custom-" + uid(), name, muscle: newMuscle, equipment: "Custom", custom: true };
+    addCustomExercise(ex);
+    setCreating(false);
+    onPick(ex);
+  };
+
+  return (
+    <Sheet open={open} onClose={onClose} title="Add exercise" full
+      right={<button onClick={() => setCreating(!creating)} className="flex items-center justify-center rounded-full" style={{ width: 36, height: 36, background: T.emberSoft, color: T.ember }} aria-label="New custom exercise"><Plus size={18} /></button>}>
+      <div className="px-5 pb-10">
+        {creating && (
+          <div className="gh-rise rounded-2xl p-4 mb-4" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+            <div className="text-xs font-semibold uppercase tracking-wider mb-2" style={{ color: T.ember }}>New custom exercise</div>
+            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Exercise name"
+              className="w-full rounded-xl px-4 text-base font-medium outline-none mb-3"
+              style={{ height: 48, background: T.surface2, color: T.text, border: `1px solid ${T.border}` }} />
+            <div className="flex gap-2 overflow-x-auto no-scrollbar mb-3">
+              {MUSCLES.map((m) => (
+                <button key={m} onClick={() => setNewMuscle(m)} className="rounded-full px-3.5 py-1.5 text-sm font-semibold shrink-0"
+                  style={newMuscle === m ? { background: T.ember, color: "#0B0C0E" } : { background: T.surface2, color: T.muted }}>
+                  {m}
+                </button>
+              ))}
+            </div>
+            <BigButton onClick={create} style={{ height: 46 }}>Create & add</BigButton>
+          </div>
+        )}
+        <div className="flex items-center gap-2 rounded-xl px-3.5 mb-3" style={{ height: 48, background: T.surface, border: `1px solid ${T.border}` }}>
+          <Search size={18} style={{ color: T.muted }} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search exercises"
+            className="flex-1 bg-transparent outline-none text-base" style={{ color: T.text }} />
+          {q && <button onClick={() => setQ("")} aria-label="Clear search"><X size={16} style={{ color: T.muted }} /></button>}
+        </div>
+        <div className="flex gap-2 overflow-x-auto no-scrollbar mb-3">
+          <button onClick={() => setMuscle(null)} className="rounded-full px-3.5 py-1.5 text-sm font-semibold shrink-0"
+            style={!muscle ? { background: T.text, color: T.bg } : { background: T.surface, color: T.muted }}>All</button>
+          {MUSCLES.map((m) => (
+            <button key={m} onClick={() => setMuscle(muscle === m ? null : m)} className="rounded-full px-3.5 py-1.5 text-sm font-semibold shrink-0"
+              style={muscle === m ? { background: T.text, color: T.bg } : { background: T.surface, color: T.muted }}>{m}</button>
+          ))}
+        </div>
+        <div className="rounded-2xl overflow-hidden" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+          {list.map((e, i) => (
+            <button key={e.id} onClick={() => onPick(e)}
+              className="w-full flex items-center justify-between px-4 text-left active:opacity-60"
+              style={{ height: 56, borderBottom: i < list.length - 1 ? `1px solid ${T.border}` : "none" }}>
+              <div>
+                <div className="text-base font-semibold" style={{ color: T.text }}>{e.name} {e.custom && <span className="text-xs font-bold ml-1" style={{ color: T.ember }}>custom</span>}</div>
+                <div className="text-xs" style={{ color: T.muted }}>{e.muscle} · {e.equipment}</div>
+              </div>
+              <Plus size={18} style={{ color: T.ember }} />
+            </button>
+          ))}
+          {list.length === 0 && (
+            <div className="p-8 text-center text-sm" style={{ color: T.muted }}>
+              No matches. Tap + to create "{q.trim() || "a custom exercise"}".
+            </div>
+          )}
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+/* --------------------------- live workout --------------------------- */
+
+const SET_TYPES = ["N", "W", "D", "F"]; // normal, warmup, drop, failure
+const TYPE_META = {
+  N: { color: T.muted, bg: T.surface2 },
+  W: { label: "W", color: "#FBBF24", bg: "rgba(251,191,36,.14)", name: "Warm-up" },
+  D: { label: "D", color: "#A78BFA", bg: "rgba(167,139,250,.14)", name: "Drop set" },
+  F: { label: "F", color: "#F87171", bg: "rgba(248,113,113,.14)", name: "Failure" },
+};
+const SS_COLORS = ["#F97316", "#38BDF8", "#A78BFA", "#34D399", "#F472B6"];
+
+function SetRow({ set, index, prev, onChange, onToggle, onCycleType }) {
+  const meta = TYPE_META[set.type] || TYPE_META.N;
+  const prevLabel = prev ? `${prev.weight} × ${prev.reps}` : "—";
+  return (
+    <div className="grid grid-cols-12 gap-2 items-center py-1" style={set.done ? { background: "rgba(249,115,22,.07)", marginLeft: -16, marginRight: -16, paddingLeft: 16, paddingRight: 16 } : {}}>
+      <button onClick={onCycleType} className="col-span-2 flex items-center justify-center rounded-lg gh-display text-sm font-bold"
+        style={{ height: 40, background: meta.bg, color: set.type === "N" ? T.muted : meta.color }} aria-label="Set type">
+        {set.type === "N" ? index + 1 : meta.label}
+      </button>
+      <button onClick={() => prev && onChange({ weight: String(prev.weight), reps: String(prev.reps) })}
+        className="col-span-3 tnum text-sm font-medium text-center rounded-lg active:opacity-60"
+        style={{ height: 40, lineHeight: "40px", color: T.muted }} aria-label="Use previous">
+        {prevLabel}
+      </button>
+      <input type="number" inputMode="decimal" value={set.weight} placeholder={prev ? String(prev.weight) : "kg"}
+        onChange={(e) => onChange({ weight: e.target.value })}
+        className="col-span-3 rounded-lg text-center tnum text-base font-bold outline-none"
+        style={{ height: 40, background: set.done ? "transparent" : T.surface2, color: T.text, border: `1px solid ${set.done ? "transparent" : T.border}` }} />
+      <input type="number" inputMode="numeric" value={set.reps} placeholder={prev ? String(prev.reps) : "reps"}
+        onChange={(e) => onChange({ reps: e.target.value })}
+        className="col-span-2 rounded-lg text-center tnum text-base font-bold outline-none"
+        style={{ height: 40, background: set.done ? "transparent" : T.surface2, color: T.text, border: `1px solid ${set.done ? "transparent" : T.border}` }} />
+      <button onClick={onToggle} className={"col-span-2 flex items-center justify-center rounded-lg transition-all active:scale-90 " + (set.done ? "gh-ring" : "")}
+        style={{ height: 40, background: set.done ? T.ember : T.surface2, color: set.done ? "#0B0C0E" : T.muted }} aria-label="Complete set">
+        <Check size={20} strokeWidth={3} />
+      </button>
+      {set.prs && set.prs.length > 0 && (
+        <div className="col-span-12 flex gap-1.5 pb-1 pl-1">
+          {set.prs.map((p) => <PRBadge key={p} label={p + " PR"} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LiveExerciseCard({ entry, exercise, prevSets, ssLabel, ssColor, onUpdateSet, onToggleSet, onCycleType, onAddSet, onMenu }) {
+  return (
+    <div className="rounded-2xl p-4 gh-rise" style={{ background: T.surface, border: `1px solid ${T.border}`, borderLeft: ssColor ? `3px solid ${ssColor}` : `1px solid ${T.border}` }}>
+      <div className="flex items-center justify-between mb-1">
+        <div>
+          <div className="gh-display text-base font-bold" style={{ color: T.text }}>{exercise ? exercise.name : "Exercise"}</div>
+          {ssLabel && <div className="text-xs font-bold uppercase tracking-wider flex items-center gap-1 mt-0.5" style={{ color: ssColor }}><Link2 size={11} /> {ssLabel}</div>}
+        </div>
+        <IconBtn onClick={onMenu} label="Exercise options" style={{ width: 36, height: 36 }}><MoreHorizontal size={18} /></IconBtn>
+      </div>
+      <div className="grid grid-cols-12 gap-2 text-xs font-semibold uppercase tracking-wider mb-1" style={{ color: T.muted }}>
+        <div className="col-span-2 text-center">Set</div>
+        <div className="col-span-3 text-center">Prev</div>
+        <div className="col-span-3 text-center">kg</div>
+        <div className="col-span-2 text-center">Reps</div>
+        <div className="col-span-2 text-center">✓</div>
+      </div>
+      {entry.sets.map((s, i) => (
+        <SetRow key={s.id} set={s} index={i} prev={prevSets ? prevSets[i] : null}
+          onChange={(patch) => onUpdateSet(s.id, patch)}
+          onToggle={() => onToggleSet(s.id)}
+          onCycleType={() => onCycleType(s.id)} />
+      ))}
+      <button onClick={onAddSet} className="w-full flex items-center justify-center gap-1.5 rounded-xl mt-2 text-sm font-bold active:opacity-60"
+        style={{ height: 42, background: T.surface2, color: T.text }}>
+        <Plus size={16} /> Add set
+      </button>
+    </div>
+  );
+}
+
+function ElapsedTimer({ start }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const sec = (Date.now() - start) / 1000;
+  return <span className="gh-display tnum text-lg font-bold" style={{ color: T.text }}>{fmtClock(sec)}</span>;
+}
+
+function LiveWorkout({ onMinimize }) {
+  const { data, active, setActive, finishWorkout, cancelWorkout, startRest, exMap } = useApp();
+  const [picker, setPicker] = useState(false);
+  const [menuFor, setMenuFor] = useState(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [name, setName] = useState(active ? active.name : suggestName());
+
+  const prevByExercise = useMemo(() => {
+    const map = {};
+    if (!active) return map;
+    const sorted = [...data.workouts].sort((a, b) => b.startedAt - a.startedAt);
+    active.entries.forEach((en) => {
+      if (map[en.exerciseId]) return;
+      for (const w of sorted) {
+        const match = w.entries.find((e) => e.exerciseId === en.exerciseId);
+        if (match) { map[en.exerciseId] = match.sets.map((s) => ({ weight: s.weight, reps: s.reps })); break; }
+      }
+    });
+    return map;
+  }, [data.workouts, active]);
+
+  if (!active) return null;
+
+  const totals = workoutTotals(active.entries);
+
+  const patchEntry = (entryId, fn) => {
+    setActive((a) => ({ ...a, entries: a.entries.map((e) => (e.id === entryId ? fn(e) : e)) }));
+  };
+
+  const updateSet = (entryId, setId, patch) =>
+    patchEntry(entryId, (e) => ({ ...e, sets: e.sets.map((s) => (s.id === setId ? { ...s, ...patch } : s)) }));
+
+  const toggleSet = (entryId, setId) => {
+    const entry = active.entries.find((e) => e.id === entryId);
+    const set = entry.sets.find((s) => s.id === setId);
+    if (set.done) {
+      updateSet(entryId, setId, { done: false, prs: [] });
+      return;
+    }
+    const prev = (prevByExercise[entry.exerciseId] || [])[entry.sets.indexOf(set)];
+    const weight = set.weight !== "" ? parseFloat(set.weight) || 0 : prev ? prev.weight : 0;
+    const reps = set.reps !== "" ? parseInt(set.reps) || 0 : prev ? prev.reps : 0;
+    const prs = detectPRs(data.workouts, entry.exerciseId, weight, reps, set.type);
+    updateSet(entryId, setId, { done: true, weight: String(weight), reps: String(reps), prs });
+    if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(prs.length ? [15, 40, 25] : 12);
+    startRest();
+  };
+
+  const cycleType = (entryId, setId) =>
+    patchEntry(entryId, (e) => ({
+      ...e,
+      sets: e.sets.map((s) => (s.id === setId ? { ...s, type: SET_TYPES[(SET_TYPES.indexOf(s.type) + 1) % SET_TYPES.length] } : s)),
+    }));
+
+  const addSet = (entryId, type = "N") =>
+    patchEntry(entryId, (e) => {
+      const last = e.sets[e.sets.length - 1];
+      return { ...e, sets: [...e.sets, { id: uid(), type, weight: last ? last.weight : "", reps: "", done: false, prs: [] }] };
+    });
+
+  const removeLastSet = (entryId) =>
+    patchEntry(entryId, (e) => ({ ...e, sets: e.sets.length > 1 ? e.sets.slice(0, -1) : e.sets }));
+
+  const removeEntry = (entryId) =>
+    setActive((a) => ({ ...a, entries: a.entries.filter((e) => e.id !== entryId) }));
+
+  const supersetWithNext = (entryId) => {
+    setActive((a) => {
+      const idx = a.entries.findIndex((e) => e.id === entryId);
+      if (idx < 0 || idx >= a.entries.length - 1) return a;
+      const group = a.entries[idx].supersetGroup || a.entries[idx + 1].supersetGroup || uid();
+      const entries = a.entries.map((e, i) => (i === idx || i === idx + 1 ? { ...e, supersetGroup: group } : e));
+      return { ...a, entries };
+    });
+  };
+  const clearSuperset = (entryId) =>
+    setActive((a) => ({ ...a, entries: a.entries.map((e) => (e.id === entryId ? { ...e, supersetGroup: null } : e)) }));
+
+  const addExercise = (ex) => {
+    setActive((a) => ({
+      ...a,
+      entries: [...a.entries, { id: uid(), exerciseId: ex.id, supersetGroup: null, sets: [1, 2, 3].map(() => ({ id: uid(), type: "N", weight: "", reps: "", done: false, prs: [] })) }],
+    }));
+    setPicker(false);
+  };
+
+  const ssGroups = [];
+  active.entries.forEach((e) => { if (e.supersetGroup && !ssGroups.includes(e.supersetGroup)) ssGroups.push(e.supersetGroup); });
+
+  const menuEntry = active.entries.find((e) => e.id === menuFor);
+
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col gh-fade" style={{ background: T.bg }}>
+      <div className="flex items-center justify-between px-4 pt-4 pb-3 shrink-0" style={{ borderBottom: `1px solid ${T.border}` }}>
+        <IconBtn onClick={onMinimize} label="Minimize"><ArrowLeft size={20} /></IconBtn>
+        <div className="text-center">
+          <ElapsedTimer start={active.startedAt} />
+          <div className="text-xs font-medium tnum" style={{ color: T.muted }}>{totals.sets} sets · {fmtVol(totals.volume)} kg</div>
+        </div>
+        <button onClick={() => { setName(active.name || suggestName()); setFinishing(true); }}
+          className="rounded-xl px-4 font-bold text-sm active:scale-95 transition-transform" style={{ height: 42, background: T.ember, color: "#0B0C0E" }}>
+          Finish
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto no-scrollbar px-4 pt-4" style={{ paddingBottom: 180 }}>
+        <div className="flex flex-col gap-3">
+          {active.entries.map((en) => {
+            const gi = en.supersetGroup ? ssGroups.indexOf(en.supersetGroup) : -1;
+            return (
+              <LiveExerciseCard key={en.id} entry={en} exercise={exMap[en.exerciseId]}
+                prevSets={prevByExercise[en.exerciseId]}
+                ssLabel={gi >= 0 ? "Superset " + String.fromCharCode(65 + gi) : null}
+                ssColor={gi >= 0 ? SS_COLORS[gi % SS_COLORS.length] : null}
+                onUpdateSet={(setId, patch) => updateSet(en.id, setId, patch)}
+                onToggleSet={(setId) => toggleSet(en.id, setId)}
+                onCycleType={(setId) => cycleType(en.id, setId)}
+                onAddSet={() => addSet(en.id)}
+                onMenu={() => setMenuFor(en.id)} />
+            );
+          })}
+          <BigButton tone="ghost" onClick={() => setPicker(true)}><Plus size={18} /> Add exercise</BigButton>
+          <button onClick={() => setConfirmCancel(true)} className="w-full py-3 text-sm font-semibold" style={{ color: "#F87171" }}>
+            Discard workout
+          </button>
+        </div>
+      </div>
+
+      <ExercisePicker open={picker} onClose={() => setPicker(false)} onPick={addExercise} />
+
+      <ActionSheet open={!!menuFor} onClose={() => setMenuFor(null)}
+        title={menuEntry && exMap[menuEntry.exerciseId] ? exMap[menuEntry.exerciseId].name : "Exercise"}
+        actions={menuEntry ? [
+          { label: "Add drop set", icon: <Zap size={18} style={{ color: "#A78BFA" }} />, onClick: () => addSet(menuFor, "D") },
+          menuEntry.supersetGroup
+            ? { label: "Remove from superset", icon: <Link2 size={18} style={{ color: T.muted }} />, onClick: () => clearSuperset(menuFor) }
+            : { label: "Superset with next exercise", icon: <Link2 size={18} style={{ color: T.ember }} />, onClick: () => supersetWithNext(menuFor) },
+          { label: "Remove last set", icon: <Minus size={18} style={{ color: T.muted }} />, onClick: () => removeLastSet(menuFor) },
+          { label: "Remove exercise", icon: <Trash2 size={18} />, danger: true, onClick: () => removeEntry(menuFor) },
+        ] : []} />
+
+      <ActionSheet open={confirmCancel} onClose={() => setConfirmCancel(false)} title="Discard this workout?"
+        actions={[{ label: "Discard workout", icon: <Trash2 size={18} />, danger: true, onClick: cancelWorkout }]} />
+
+      <Sheet open={finishing} onClose={() => setFinishing(false)} title="Finish workout">
+        <div className="px-5 pb-8 pt-2">
+          <div className="text-xs font-semibold uppercase tracking-wider mb-1.5" style={{ color: T.muted }}>Workout name</div>
+          <input value={name} onChange={(e) => setName(e.target.value)}
+            className="w-full rounded-xl px-4 text-base font-semibold outline-none mb-4"
+            style={{ height: 52, background: T.surface, color: T.text, border: `1px solid ${T.border}` }} />
+          <div className="grid grid-cols-3 gap-3 mb-4">
+            <StatCard label="Sets" value={totals.sets} />
+            <StatCard label="Reps" value={totals.reps} />
+            <StatCard label="Volume" value={fmtVol(totals.volume)} sub="kg" />
+          </div>
+          {totals.sets === 0 && <div className="text-sm mb-4 text-center" style={{ color: T.muted }}>No completed sets yet — tap ✓ on a set first.</div>}
+          <BigButton onClick={() => { setFinishing(false); finishWorkout(name.trim() || suggestName()); }}>
+            <Check size={18} strokeWidth={3} /> Save workout
+          </BigButton>
+        </div>
+      </Sheet>
+    </div>
+  );
+}
+
+function SummarySheet({ summary, onClose }) {
+  if (!summary) return null;
+  const prLabels = [];
+  summary.entries.forEach((e) => e.sets.forEach((s) => (s.prs || []).forEach((p) => prLabels.push(p))));
+  return (
+    <Sheet open={!!summary} onClose={onClose} title="Workout saved">
+      <div className="px-5 pb-10 pt-2 text-center">
+        <div className="gh-pop mx-auto flex items-center justify-center rounded-full mb-3" style={{ width: 72, height: 72, background: T.emberSoft }}>
+          <Trophy size={34} style={{ color: T.ember }} />
+        </div>
+        <div className="gh-display text-2xl font-bold" style={{ color: T.text }}>{summary.name}</div>
+        <div className="text-sm mt-1" style={{ color: T.muted }}>{fmtDate(summary.startedAt)} · {fmtDur(summary.duration)}</div>
+        <div className="grid grid-cols-3 gap-3 mt-5 text-left">
+          <StatCard label="Sets" value={summary.sets} />
+          <StatCard label="Reps" value={summary.reps} />
+          <StatCard label="Volume" value={fmtVol(summary.volume)} sub="kg" />
+        </div>
+        {(summary.prCount > 0 || summary.volumePR) && (
+          <div className="rounded-2xl mt-4 p-4 flex flex-wrap items-center justify-center gap-2" style={{ background: T.goldSoft, border: "1px solid rgba(251,191,36,.3)" }}>
+            <Sparkles size={16} style={{ color: T.gold }} />
+            <span className="text-sm font-bold" style={{ color: T.gold }}>
+              {summary.prCount > 0 ? summary.prCount + " personal record" + (summary.prCount > 1 ? "s" : "") : ""}
+              {summary.prCount > 0 && summary.volumePR ? " · " : ""}
+              {summary.volumePR ? "All-time volume PR" : ""}
+            </span>
+          </div>
+        )}
+        <div className="mt-5"><BigButton onClick={onClose}>Done</BigButton></div>
+      </div>
+    </Sheet>
+  );
+}
+
+/* --------------------------- home / dashboard --------------------------- */
+
+function HomeScreen({ onOpenSettings, onOpenCalc, onResume, onSeeHistory }) {
+  const { data, active, seedDemo } = useApp();
+  const [period, setPeriod] = useState("week");
+
+  const filtered = useMemo(() => {
+    const start = periodStart(period);
+    return data.workouts.filter((w) => w.startedAt >= start);
+  }, [data.workouts, period]);
+
+  const stats = useMemo(() => {
+    const totalSets = filtered.reduce((a, w) => a + w.sets, 0);
+    const totalReps = filtered.reduce((a, w) => a + w.reps, 0);
+    const totalVol = filtered.reduce((a, w) => a + w.volume, 0);
+    const avgDur = filtered.length ? filtered.reduce((a, w) => a + w.duration, 0) / filtered.length : 0;
+    return { workouts: filtered.length, totalSets, totalReps, totalVol, avgDur, streak: weekStreak(data.workouts) };
+  }, [filtered, data.workouts]);
+
+  const volSeries = useMemo(() => {
+    const weeks = [];
+    const thisMon = mondayOf(Date.now());
+    for (let i = 7; i >= 0; i--) {
+      const start = thisMon - i * 7 * DAY;
+      const vol = data.workouts.filter((w) => w.startedAt >= start && w.startedAt < start + 7 * DAY).reduce((a, w) => a + w.volume, 0);
+      weeks.push({ label: fmtDateShort(start), vol: Math.round(vol) });
+    }
+    return weeks;
+  }, [data.workouts]);
+
+  const recent = useMemo(() => [...data.workouts].sort((a, b) => b.startedAt - a.startedAt).slice(0, 3), [data.workouts]);
+
+  return (
+    <div className="px-4 pt-4 pb-32">
+      <div className="flex items-center justify-between mb-4">
+        <div>
+          <div className="gh-display text-2xl font-bold tracking-tight" style={{ color: T.text }}>GHISA</div>
+          <div className="text-xs font-medium" style={{ color: T.muted }}>{new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</div>
+        </div>
+        <div className="flex gap-2">
+          <IconBtn onClick={onOpenCalc} label="1RM calculator"><Calculator size={19} /></IconBtn>
+          <IconBtn onClick={onOpenSettings} label="Settings"><Settings size={19} /></IconBtn>
+        </div>
+      </div>
+
+      {active && (
+        <button onClick={onResume} className="w-full gh-rise rounded-2xl p-4 mb-4 flex items-center justify-between active:scale-95 transition-transform"
+          style={{ background: T.emberSoft, border: "1px solid rgba(249,115,22,.35)" }}>
+          <div className="flex items-center gap-3">
+            <div className="flex items-center justify-center rounded-full" style={{ width: 40, height: 40, background: T.ember }}>
+              <Play size={18} style={{ color: "#0B0C0E" }} fill="#0B0C0E" />
+            </div>
+            <div className="text-left">
+              <div className="font-bold" style={{ color: T.text }}>Workout in progress</div>
+              <div className="text-xs" style={{ color: T.muted }}>Tap to resume tracking</div>
+            </div>
+          </div>
+          <ChevronRight size={20} style={{ color: T.ember }} />
+        </button>
+      )}
+
+      <Segmented value={period} onChange={setPeriod}
+        options={[{ value: "week", label: "Week" }, { value: "month", label: "Month" }, { value: "year", label: "Year" }, { value: "all", label: "All" }]} />
+
+      {data.workouts.length === 0 ? (
+        <div className="rounded-2xl mt-4 p-8 text-center gh-rise" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+          <Dumbbell size={32} className="mx-auto mb-3" style={{ color: T.ember }} />
+          <div className="gh-display text-lg font-bold" style={{ color: T.text }}>No workouts yet</div>
+          <div className="text-sm mt-1 mb-5" style={{ color: T.muted }}>Start your first session from the Train tab, or explore the app with sample data.</div>
+          <BigButton tone="ghost" onClick={seedDemo}><Sparkles size={17} style={{ color: T.ember }} /> Generate sample data</BigButton>
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 mt-4">
+            <StatCard label="Workouts" value={stats.workouts} delay={0} />
+            <StatCard label="Volume" value={fmtVol(stats.totalVol)} sub="kg lifted" delay={40} />
+            <StatCard label="Sets" value={stats.totalSets} delay={80} />
+            <StatCard label="Reps" value={stats.totalReps} delay={120} />
+            <StatCard label="Streak" value={stats.streak} sub={stats.streak === 1 ? "week" : "weeks"} delay={160} />
+            <StatCard label="Avg duration" value={stats.avgDur ? fmtDur(stats.avgDur) : "—"} delay={200} />
+          </div>
+
+          <div className="rounded-2xl mt-4 p-4 gh-rise" style={{ background: T.surface, border: `1px solid ${T.border}`, animationDelay: "240ms" }}>
+            <div className="text-xs font-semibold uppercase tracking-wider mb-3" style={{ color: T.muted }}>Weekly volume · last 8 weeks</div>
+            <div style={{ height: 150 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={volSeries} margin={{ top: 4, right: 0, left: -18, bottom: 0 }}>
+                  <XAxis dataKey="label" tick={{ fill: T.muted, fontSize: 10 }} axisLine={false} tickLine={false} interval={1} />
+                  <YAxis tick={{ fill: T.muted, fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={fmtVol} />
+                  <Tooltip {...chartTip} formatter={(v) => [fmtVol(v) + " kg", "Volume"]} />
+                  <Bar dataKey="vol" fill={T.ember} radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between mt-5 mb-2">
+            <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: T.muted }}>Recent workouts</div>
+            <button onClick={onSeeHistory} className="text-xs font-bold" style={{ color: T.ember }}>See all</button>
+          </div>
+          <div className="flex flex-col gap-2">
+            {recent.map((w) => <WorkoutRow key={w.id} w={w} onClick={onSeeHistory} />)}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function WorkoutRow({ w, onClick }) {
+  return (
+    <button onClick={onClick} className="w-full rounded-2xl p-4 text-left active:opacity-70"
+      style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+      <div className="flex items-center justify-between">
+        <div className="font-bold" style={{ color: T.text }}>{w.name}</div>
+        <div className="text-xs font-medium" style={{ color: T.muted }}>{fmtDateShort(w.startedAt)}</div>
+      </div>
+      <div className="flex gap-4 mt-1 text-xs tnum font-medium" style={{ color: T.muted }}>
+        <span className="flex items-center gap-1"><Clock size={12} /> {fmtDur(w.duration)}</span>
+        <span className="flex items-center gap-1"><Dumbbell size={12} /> {w.sets} sets</span>
+        <span className="flex items-center gap-1"><TrendingUp size={12} /> {fmtVol(w.volume)} kg</span>
+        {w.prCount > 0 && <span className="flex items-center gap-1 font-bold" style={{ color: T.gold }}><Trophy size={12} /> {w.prCount} PR</span>}
+      </div>
+    </button>
+  );
+}
+
+/* --------------------------- train (templates) --------------------------- */
+
+function TrainScreen({ onStart }) {
+  const { data, deleteTemplate, exMap } = useApp();
+  const [editing, setEditing] = useState(null); // template object or "new"
+  const [menuFor, setMenuFor] = useState(null);
+
+  const menuTpl = data.templates.find((t) => t.id === menuFor);
+
+  return (
+    <div className="px-4 pt-4 pb-32">
+      <div className="gh-display text-2xl font-bold tracking-tight mb-4" style={{ color: T.text }}>Train</div>
+      <BigButton onClick={() => onStart(null)}><Play size={18} fill="#0B0C0E" /> Start empty workout</BigButton>
+
+      <div className="flex items-center justify-between mt-6 mb-2">
+        <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: T.muted }}>Templates</div>
+        <button onClick={() => setEditing("new")} className="flex items-center gap-1 text-xs font-bold" style={{ color: T.ember }}>
+          <Plus size={14} /> New template
+        </button>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        {data.templates.map((t, i) => (
+          <div key={t.id} className="rounded-2xl p-4 gh-rise" style={{ background: T.surface, border: `1px solid ${T.border}`, animationDelay: i * 40 + "ms" }}>
+            <div className="flex items-center justify-between mb-1">
+              <div className="gh-display text-base font-bold" style={{ color: T.text }}>{t.name}</div>
+              <IconBtn onClick={() => setMenuFor(t.id)} label="Template options" style={{ width: 36, height: 36 }}><MoreHorizontal size={18} /></IconBtn>
+            </div>
+            <div className="text-sm mb-3" style={{ color: T.muted }}>
+              {t.items.map((it) => (exMap[it.exerciseId] ? exMap[it.exerciseId].name : "?")).join(" · ")}
+            </div>
+            <div className="flex gap-2">
+              <button onClick={() => onStart(t)} className="flex-1 flex items-center justify-center gap-1.5 rounded-xl font-bold text-sm active:scale-95 transition-transform"
+                style={{ height: 44, background: T.ember, color: "#0B0C0E" }}>
+                <Play size={15} fill="#0B0C0E" /> Start
+              </button>
+              <button onClick={() => setEditing(t)} className="flex items-center justify-center rounded-xl px-4 font-bold text-sm"
+                style={{ height: 44, background: T.surface2, color: T.text }}>
+                <Pencil size={15} />
+              </button>
+            </div>
+          </div>
+        ))}
+        {data.templates.length === 0 && (
+          <div className="rounded-2xl p-8 text-center" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+            <div className="text-sm" style={{ color: T.muted }}>No templates yet. Create one to start workouts in a single tap.</div>
+          </div>
+        )}
+      </div>
+
+      <ActionSheet open={!!menuFor} onClose={() => setMenuFor(null)} title={menuTpl ? menuTpl.name : ""}
+        actions={[
+          { label: "Edit template", icon: <Pencil size={18} style={{ color: T.muted }} />, onClick: () => setEditing(menuTpl) },
+          { label: "Delete template", icon: <Trash2 size={18} />, danger: true, onClick: () => deleteTemplate(menuFor) },
+        ]} />
+
+      <TemplateEditor open={!!editing} tpl={editing === "new" ? null : editing} onClose={() => setEditing(null)} />
+    </div>
+  );
+}
+
+function TemplateEditor({ open, tpl, onClose }) {
+  const { saveTemplate, exMap } = useApp();
+  const [name, setName] = useState("");
+  const [items, setItems] = useState([]);
+  const [picker, setPicker] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setName(tpl ? tpl.name : "");
+      setItems(tpl ? tpl.items.map((it) => ({ ...it })) : []);
+    }
+  }, [open, tpl]);
+
+  const save = () => {
+    if (!name.trim() || items.length === 0) return;
+    saveTemplate({ id: tpl ? tpl.id : "tpl-" + uid(), name: name.trim(), items });
+    onClose();
+  };
+
+  return (
+    <Sheet open={open} onClose={onClose} full title={tpl ? "Edit template" : "New template"}
+      right={<button onClick={save} className="rounded-full px-4 font-bold text-sm" style={{ height: 36, background: name.trim() && items.length ? T.ember : T.surface2, color: name.trim() && items.length ? "#0B0C0E" : T.muted }}>Save</button>}>
+      <div className="px-5 pb-10 pt-2">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Template name (e.g. Upper A)"
+          className="w-full rounded-xl px-4 text-base font-semibold outline-none mb-4"
+          style={{ height: 52, background: T.surface, color: T.text, border: `1px solid ${T.border}` }} />
+        <div className="flex flex-col gap-2 mb-4">
+          {items.map((it, i) => (
+            <div key={i} className="rounded-2xl p-3.5 flex items-center justify-between" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+              <div className="min-w-0">
+                <div className="font-semibold truncate" style={{ color: T.text }}>{exMap[it.exerciseId] ? exMap[it.exerciseId].name : "?"}</div>
+                <div className="text-xs" style={{ color: T.muted }}>{it.sets} sets</div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button onClick={() => setItems(items.map((x, j) => (j === i ? { ...x, sets: Math.max(1, x.sets - 1) } : x)))}
+                  className="flex items-center justify-center rounded-lg" style={{ width: 36, height: 36, background: T.surface2, color: T.text }} aria-label="Fewer sets"><Minus size={15} /></button>
+                <span className="tnum font-bold text-center" style={{ color: T.text, width: 22 }}>{it.sets}</span>
+                <button onClick={() => setItems(items.map((x, j) => (j === i ? { ...x, sets: Math.min(10, x.sets + 1) } : x)))}
+                  className="flex items-center justify-center rounded-lg" style={{ width: 36, height: 36, background: T.surface2, color: T.text }} aria-label="More sets"><Plus size={15} /></button>
+                <button onClick={() => setItems(items.filter((_, j) => j !== i))}
+                  className="flex items-center justify-center rounded-lg ml-1" style={{ width: 36, height: 36, background: T.surface2, color: "#F87171" }} aria-label="Remove"><Trash2 size={15} /></button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <BigButton tone="ghost" onClick={() => setPicker(true)}><Plus size={18} /> Add exercise</BigButton>
+      </div>
+      <ExercisePicker open={picker} onClose={() => setPicker(false)}
+        onPick={(ex) => { setItems((arr) => [...arr, { exerciseId: ex.id, sets: 3 }]); setPicker(false); }} />
+    </Sheet>
+  );
+}
+
+/* --------------------------- history --------------------------- */
+
+function HistoryScreen() {
+  const { data, deleteWorkout, exMap } = useApp();
+  const [detail, setDetail] = useState(null);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const sorted = useMemo(() => [...data.workouts].sort((a, b) => b.startedAt - a.startedAt), [data.workouts]);
+  const w = sorted.find((x) => x.id === detail);
+
+  return (
+    <div className="px-4 pt-4 pb-32">
+      <div className="gh-display text-2xl font-bold tracking-tight mb-4" style={{ color: T.text }}>History</div>
+      <div className="flex flex-col gap-2">
+        {sorted.map((x) => <WorkoutRow key={x.id} w={x} onClick={() => setDetail(x.id)} />)}
+        {sorted.length === 0 && (
+          <div className="rounded-2xl p-8 text-center" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+            <History size={28} className="mx-auto mb-2" style={{ color: T.muted }} />
+            <div className="text-sm" style={{ color: T.muted }}>Finished workouts will appear here.</div>
+          </div>
+        )}
+      </div>
+
+      <Sheet open={!!w} onClose={() => setDetail(null)} full title={w ? w.name : ""}
+        right={w && <IconBtn onClick={() => setConfirmDel(true)} label="Delete workout" style={{ width: 36, height: 36, color: "#F87171" }}><Trash2 size={17} /></IconBtn>}>
+        {w && (
+          <div className="px-5 pb-10 pt-1">
+            <div className="text-sm mb-4" style={{ color: T.muted }}>{fmtDate(w.startedAt)} · {fmtDur(w.duration)}</div>
+            <div className="grid grid-cols-3 gap-3 mb-4">
+              <StatCard label="Sets" value={w.sets} />
+              <StatCard label="Reps" value={w.reps} />
+              <StatCard label="Volume" value={fmtVol(w.volume)} sub="kg" />
+            </div>
+            <div className="flex flex-col gap-3">
+              {w.entries.map((e) => (
+                <div key={e.id} className="rounded-2xl p-4" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+                  <div className="gh-display font-bold mb-2" style={{ color: T.text }}>{exMap[e.exerciseId] ? exMap[e.exerciseId].name : "Exercise"}</div>
+                  {e.sets.map((s, i) => {
+                    const meta = TYPE_META[s.type] || TYPE_META.N;
+                    return (
+                      <div key={s.id} className="flex items-center gap-3 py-1.5" style={{ borderBottom: i < e.sets.length - 1 ? `1px solid ${T.border}` : "none" }}>
+                        <span className="flex items-center justify-center rounded-md text-xs font-bold" style={{ width: 26, height: 26, background: meta.bg, color: s.type === "N" ? T.muted : meta.color }}>
+                          {s.type === "N" ? i + 1 : meta.label}
+                        </span>
+                        <span className="tnum text-sm font-semibold flex-1" style={{ color: T.text }}>{s.weight} kg × {s.reps}</span>
+                        <span className="tnum text-xs" style={{ color: T.muted }}>e1RM {round1(epley(s.weight, s.reps))}</span>
+                        {(s.prs || []).map((p) => <PRBadge key={p} label={p} />)}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </Sheet>
+
+      <ActionSheet open={confirmDel} onClose={() => setConfirmDel(false)} title="Delete this workout?"
+        actions={[{ label: "Delete workout", icon: <Trash2 size={18} />, danger: true, onClick: () => { deleteWorkout(detail); setDetail(null); } }]} />
+    </div>
+  );
+}
+
+/* --------------------------- library --------------------------- */
+
+function LibraryScreen() {
+  const { data, addCustomExercise } = useApp();
+  const [q, setQ] = useState("");
+  const [muscle, setMuscle] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newMuscle, setNewMuscle] = useState("Chest");
+
+  const list = useMemo(() => {
+    const ql = q.trim().toLowerCase();
+    return data.exercises
+      .filter((e) => (!muscle || e.muscle === muscle) && (!ql || e.name.toLowerCase().includes(ql)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [data.exercises, q, muscle]);
+
+  return (
+    <div className="px-4 pt-4 pb-32">
+      <div className="flex items-center justify-between mb-4">
+        <div className="gh-display text-2xl font-bold tracking-tight" style={{ color: T.text }}>Exercises</div>
+        <IconBtn onClick={() => setCreating(true)} label="New custom exercise" style={{ background: T.emberSoft, color: T.ember }}><Plus size={20} /></IconBtn>
+      </div>
+      <div className="flex items-center gap-2 rounded-xl px-3.5 mb-3" style={{ height: 48, background: T.surface, border: `1px solid ${T.border}` }}>
+        <Search size={18} style={{ color: T.muted }} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search exercises" className="flex-1 bg-transparent outline-none text-base" style={{ color: T.text }} />
+        {q && <button onClick={() => setQ("")} aria-label="Clear search"><X size={16} style={{ color: T.muted }} /></button>}
+      </div>
+      <div className="flex gap-2 overflow-x-auto no-scrollbar mb-3">
+        <button onClick={() => setMuscle(null)} className="rounded-full px-3.5 py-1.5 text-sm font-semibold shrink-0"
+          style={!muscle ? { background: T.text, color: T.bg } : { background: T.surface, color: T.muted }}>All</button>
+        {MUSCLES.map((m) => (
+          <button key={m} onClick={() => setMuscle(muscle === m ? null : m)} className="rounded-full px-3.5 py-1.5 text-sm font-semibold shrink-0"
+            style={muscle === m ? { background: T.text, color: T.bg } : { background: T.surface, color: T.muted }}>{m}</button>
+        ))}
+      </div>
+      <div className="rounded-2xl overflow-hidden" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+        {list.map((e, i) => (
+          <button key={e.id} onClick={() => setDetail(e.id)} className="w-full flex items-center justify-between px-4 text-left active:opacity-60"
+            style={{ height: 56, borderBottom: i < list.length - 1 ? `1px solid ${T.border}` : "none" }}>
+            <div>
+              <div className="text-base font-semibold" style={{ color: T.text }}>{e.name} {e.custom && <span className="text-xs font-bold ml-1" style={{ color: T.ember }}>custom</span>}</div>
+              <div className="text-xs" style={{ color: T.muted }}>{e.muscle} · {e.equipment}</div>
+            </div>
+            <ChevronRight size={18} style={{ color: T.muted }} />
+          </button>
+        ))}
+      </div>
+
+      <Sheet open={creating} onClose={() => setCreating(false)} title="New custom exercise">
+        <div className="px-5 pb-8 pt-2">
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Exercise name"
+            className="w-full rounded-xl px-4 text-base font-medium outline-none mb-3"
+            style={{ height: 50, background: T.surface, color: T.text, border: `1px solid ${T.border}` }} />
+          <div className="flex gap-2 overflow-x-auto no-scrollbar mb-4">
+            {MUSCLES.map((m) => (
+              <button key={m} onClick={() => setNewMuscle(m)} className="rounded-full px-3.5 py-1.5 text-sm font-semibold shrink-0"
+                style={newMuscle === m ? { background: T.ember, color: "#0B0C0E" } : { background: T.surface, color: T.muted }}>{m}</button>
+            ))}
+          </div>
+          <BigButton onClick={() => {
+            const name = newName.trim();
+            if (!name) return;
+            addCustomExercise({ id: "custom-" + uid(), name, muscle: newMuscle, equipment: "Custom", custom: true });
+            setNewName(""); setCreating(false);
+          }}>Create exercise</BigButton>
+        </div>
+      </Sheet>
+
+      <ExerciseDetail exerciseId={detail} onClose={() => setDetail(null)} />
+    </div>
+  );
+}
+
+function ExerciseDetail({ exerciseId, onClose }) {
+  const { data, exMap } = useApp();
+  const [metric, setMetric] = useState("e1rm");
+  const ex = exMap[exerciseId];
+
+  const sessions = useMemo(() => {
+    if (!exerciseId) return [];
+    const rows = [];
+    [...data.workouts].sort((a, b) => a.startedAt - b.startedAt).forEach((w) => {
+      let best = 0, vol = 0, top = null, sets = [];
+      w.entries.forEach((e) => {
+        if (e.exerciseId !== exerciseId) return;
+        e.sets.forEach((s) => {
+          sets.push(s);
+          if (s.type === "W") return;
+          const e1 = epley(s.weight, s.reps);
+          vol += (Number(s.weight) || 0) * (Number(s.reps) || 0);
+          if (e1 > best) { best = e1; top = s; }
+        });
+      });
+      if (sets.length) rows.push({ date: w.startedAt, label: fmtDateShort(w.startedAt), e1rm: round1(best), vol: Math.round(vol), top, sets });
+    });
+    return rows;
+  }, [data.workouts, exerciseId]);
+
+  const maxes = useMemo(() => (exerciseId ? historyMaxes(data.workouts, exerciseId) : null), [data.workouts, exerciseId]);
+
+  return (
+    <Sheet open={!!exerciseId} onClose={onClose} full title={ex ? ex.name : ""}>
+      {ex && (
+        <div className="px-5 pb-10 pt-1">
+          <div className="text-sm mb-4" style={{ color: T.muted }}>{ex.muscle} · {ex.equipment}</div>
+          <div className="grid grid-cols-2 gap-3 mb-4">
+            <StatCard label="Heaviest" value={maxes.maxW > 0 ? maxes.maxW + " kg" : "—"} />
+            <StatCard label="Best est. 1RM" value={maxes.maxE > 0 ? round1(maxes.maxE) + " kg" : "—"} />
+            <StatCard label="Most reps" value={maxes.maxR > 0 ? maxes.maxR : "—"} />
+            <StatCard label="Sessions" value={maxes.sessions} />
+          </div>
+
+          {sessions.length > 1 && (
+            <div className="rounded-2xl p-4 mb-4" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+              <div className="flex items-center justify-between mb-3">
+                <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: T.muted }}>Progression</div>
+                <div style={{ width: 160 }}>
+                  <Segmented value={metric} onChange={setMetric} options={[{ value: "e1rm", label: "1RM" }, { value: "vol", label: "Volume" }]} />
+                </div>
+              </div>
+              <div style={{ height: 160 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={sessions} margin={{ top: 4, right: 4, left: -14, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="gh-grad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={T.ember} stopOpacity={0.35} />
+                        <stop offset="100%" stopColor={T.ember} stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <XAxis dataKey="label" tick={{ fill: T.muted, fontSize: 10 }} axisLine={false} tickLine={false} />
+                    <YAxis domain={["auto", "auto"]} tick={{ fill: T.muted, fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={metric === "vol" ? fmtVol : undefined} />
+                    <Tooltip {...chartTip} formatter={(v) => [metric === "vol" ? fmtVol(v) + " kg" : v + " kg", metric === "vol" ? "Volume" : "Est. 1RM"]} />
+                    <Area type="monotone" dataKey={metric === "vol" ? "vol" : "e1rm"} stroke={T.ember} strokeWidth={2.5} fill="url(#gh-grad)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
+
+          <div className="text-xs font-semibold uppercase tracking-wider mb-2" style={{ color: T.muted }}>History</div>
+          <div className="flex flex-col gap-2">
+            {[...sessions].reverse().map((s) => (
+              <div key={s.date} className="rounded-2xl p-3.5" style={{ background: T.surface, border: `1px solid ${T.border}` }}>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-sm font-bold" style={{ color: T.text }}>{fmtDate(s.date)}</span>
+                  <span className="tnum text-xs font-semibold" style={{ color: T.ember }}>e1RM {s.e1rm} kg</span>
+                </div>
+                <div className="text-sm tnum" style={{ color: T.muted }}>
+                  {s.sets.map((x) => `${x.weight}×${x.reps}`).join("  ·  ")}
+                </div>
+              </div>
+            ))}
+            {sessions.length === 0 && <div className="text-sm text-center py-6" style={{ color: T.muted }}>No sets logged for this exercise yet.</div>}
+          </div>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+/* --------------------------- settings --------------------------- */
+
+function SettingsSheet({ open, onClose }) {
+  const { data, setData, seedDemo, resetAll } = useApp();
+  const [confirmReset, setConfirmReset] = useState(false);
+  const restOptions = [0, 60, 90, 120, 150, 180];
+  return (
+    <Sheet open={open} onClose={onClose} title="Settings">
+      <div className="px-5 pb-10 pt-2">
+        <div className="text-xs font-semibold uppercase tracking-wider mb-2" style={{ color: T.muted }}>Auto rest timer</div>
+        <div className="grid grid-cols-3 gap-2 mb-6">
+          {restOptions.map((sec) => (
+            <button key={sec} onClick={() => setData((d) => ({ ...d, settings: { ...d.settings, restSec: sec } }))}
+              className="rounded-xl font-bold text-sm" style={{ height: 46, background: data.settings.restSec === sec ? T.ember : T.surface, color: data.settings.restSec === sec ? "#0B0C0E" : T.text, border: `1px solid ${data.settings.restSec === sec ? T.ember : T.border}` }}>
+              {sec === 0 ? "Off" : sec >= 60 ? (sec % 60 === 0 ? sec / 60 + " min" : "2.5 min") : sec + "s"}
+            </button>
+          ))}
+        </div>
+        <div className="text-xs font-semibold uppercase tracking-wider mb-2" style={{ color: T.muted }}>Data</div>
+        <div className="flex flex-col gap-2">
+          <BigButton tone="ghost" onClick={() => { seedDemo(); onClose(); }}><Sparkles size={17} style={{ color: T.ember }} /> Generate sample data</BigButton>
+          <BigButton tone="ghost" onClick={() => setConfirmReset(true)} style={{ color: "#F87171" }}><Trash2 size={17} /> Reset all data</BigButton>
+        </div>
+        <div className="text-xs text-center mt-6" style={{ color: T.muted }}>
+          GHISA · local-first — your data lives on this device.
+        </div>
+      </div>
+      <ActionSheet open={confirmReset} onClose={() => setConfirmReset(false)} title="Delete all workouts, templates and custom exercises?"
+        actions={[{ label: "Reset everything", icon: <Trash2 size={18} />, danger: true, onClick: () => { resetAll(); onClose(); } }]} />
+    </Sheet>
+  );
+}
+
+/* --------------------------- app shell --------------------------- */
+
+const TABS = [
+  { id: "home", label: "Home", icon: Home },
+  { id: "train", label: "Train", icon: Dumbbell },
+  { id: "history", label: "History", icon: History },
+  { id: "library", label: "Exercises", icon: Library },
+];
+
+export default function App() {
+  const [data, setData] = useState(null);
+  const [active, setActive] = useState(null);
+  const [tab, setTab] = useState("home");
+  const [liveOpen, setLiveOpen] = useState(false);
+  const [rest, setRest] = useState(null);
+  const [summary, setSummary] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [calcOpen, setCalcOpen] = useState(false);
+  const loaded = useRef(false);
+
+  useEffect(() => {
+    (async () => {
+      const saved = await loadPersisted();
+      if (saved && saved.data) {
+        setData({ ...defaultData(), ...saved.data, settings: { ...defaultData().settings, ...(saved.data.settings || {}) } });
+        if (saved.active) setActive(saved.active);
+      } else {
+        setData(defaultData());
+      }
+      loaded.current = true;
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!loaded.current || !data) return;
+    const t = setTimeout(() => persist({ data, active }), 400);
+    return () => clearTimeout(t);
+  }, [data, active]);
+
+  const exMap = useMemo(() => {
+    const m = {};
+    (data ? data.exercises : []).forEach((e) => { m[e.id] = e; });
+    return m;
+  }, [data]);
+
+  const startRest = () => {
+    if (!data || !data.settings.restSec) return;
+    setRest({ total: data.settings.restSec, endsAt: Date.now() + data.settings.restSec * 1000 });
+  };
+
+  const startWorkout = (tpl) => {
+    if (active) { setLiveOpen(true); return; }
+    const entries = tpl
+      ? tpl.items.map((it) => ({
+          id: uid(), exerciseId: it.exerciseId, supersetGroup: null,
+          sets: Array.from({ length: it.sets }, () => ({ id: uid(), type: "N", weight: "", reps: "", done: false, prs: [] })),
+        }))
+      : [];
+    setActive({ id: uid(), name: tpl ? tpl.name : "", startedAt: Date.now(), entries });
+    setLiveOpen(true);
+  };
+
+  const finishWorkout = (name) => {
+    if (!active) return;
+    const entries = active.entries
+      .map((e) => ({ ...e, sets: e.sets.filter((s) => s.done).map((s) => ({ ...s, weight: parseFloat(s.weight) || 0, reps: parseInt(s.reps) || 0 })) }))
+      .filter((e) => e.sets.length > 0);
+    if (entries.length === 0) { setActive(null); setLiveOpen(false); setRest(null); return; }
+    const totals = workoutTotals(entries);
+    const bestVol = data.workouts.reduce((a, w) => Math.max(a, w.volume), 0);
+    const prCount = entries.reduce((a, e) => a + e.sets.reduce((b, s) => b + (s.prs ? s.prs.length : 0), 0), 0);
+    const workout = {
+      id: active.id, name, startedAt: active.startedAt,
+      duration: Math.max(1, (Date.now() - active.startedAt) / 60000),
+      entries, ...totals, prCount,
+    };
+    setData((d) => ({ ...d, workouts: [...d.workouts, workout] }));
+    setActive(null); setLiveOpen(false); setRest(null);
+    setSummary({ ...workout, volumePR: bestVol > 0 && totals.volume > bestVol });
+    setTab("home");
+  };
+
+  const cancelWorkout = () => { setActive(null); setLiveOpen(false); setRest(null); };
+  const deleteWorkout = (id) => setData((d) => ({ ...d, workouts: d.workouts.filter((w) => w.id !== id) }));
+  const saveTemplate = (tpl) => setData((d) => {
+    const exists = d.templates.some((t) => t.id === tpl.id);
+    return { ...d, templates: exists ? d.templates.map((t) => (t.id === tpl.id ? tpl : t)) : [...d.templates, tpl] };
+  });
+  const deleteTemplate = (id) => setData((d) => ({ ...d, templates: d.templates.filter((t) => t.id !== id) }));
+  const addCustomExercise = (ex) => setData((d) => ({ ...d, exercises: [...d.exercises, ex] }));
+  const seedDemo = () => setData((d) => ({ ...d, workouts: [...d.workouts, ...makeDemoWorkouts()] }));
+  const resetAll = () => { setData(defaultData()); setActive(null); setRest(null); };
+
+  if (!data) {
+    return (
+      <div className="gh-root min-h-screen flex items-center justify-center" style={{ background: T.bg }}>
+        <style>{CSS}</style>
+        <div className="gh-display text-2xl font-bold gh-fade" style={{ color: T.ember }}>GHISA</div>
+      </div>
+    );
+  }
+
+  const ctx = {
+    data, setData, active, setActive, exMap,
+    startWorkout, finishWorkout, cancelWorkout, deleteWorkout,
+    saveTemplate, deleteTemplate, addCustomExercise, seedDemo, resetAll, startRest,
+  };
+
+  return (
+    <Ctx.Provider value={ctx}>
+      <div className="gh-root min-h-screen mx-auto relative" style={{ background: T.bg, maxWidth: 480 }}>
+        <style>{CSS}</style>
+
+        {tab === "home" && <HomeScreen onOpenSettings={() => setSettingsOpen(true)} onOpenCalc={() => setCalcOpen(true)} onResume={() => setLiveOpen(true)} onSeeHistory={() => setTab("history")} />}
+        {tab === "train" && <TrainScreen onStart={startWorkout} />}
+        {tab === "history" && <HistoryScreen />}
+        {tab === "library" && <LibraryScreen />}
+
+        {/* resume bar when a workout is minimized */}
+        {active && !liveOpen && (
+          <button onClick={() => setLiveOpen(true)} className="fixed z-30 left-4 right-4 gh-rise rounded-2xl flex items-center justify-between px-4 mx-auto"
+            style={{ bottom: 96, height: 56, background: T.ember, color: "#0B0C0E", maxWidth: 448 }}>
+            <span className="flex items-center gap-2 font-bold"><Play size={17} fill="#0B0C0E" /> Resume workout</span>
+            <ElapsedResume start={active.startedAt} />
+          </button>
+        )}
+
+        {/* bottom nav */}
+        <div className="fixed bottom-0 left-0 right-0 z-30 mx-auto" style={{ maxWidth: 480, background: "rgba(11,12,14,.92)", backdropFilter: "blur(12px)", borderTop: `1px solid ${T.border}` }}>
+          <div className="flex px-2 pt-2 pb-5">
+            {TABS.map((t) => {
+              const Icon = t.icon;
+              const on = tab === t.id;
+              return (
+                <button key={t.id} onClick={() => setTab(t.id)} className="flex-1 flex flex-col items-center gap-1 py-1.5 rounded-xl transition-colors" aria-label={t.label}>
+                  <Icon size={22} style={{ color: on ? T.ember : T.muted }} strokeWidth={on ? 2.4 : 2} />
+                  <span className="text-xs font-semibold" style={{ color: on ? T.text : T.muted }}>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {liveOpen && active && <LiveWorkout onMinimize={() => setLiveOpen(false)} />}
+        {liveOpen && active && <RestBar rest={rest} onAdjust={(d) => setRest((r) => (r ? { ...r, endsAt: r.endsAt + d * 1000, total: Math.max(1, r.total + d) } : r))} onSkip={() => setRest(null)} />}
+
+        <SummarySheet summary={summary} onClose={() => setSummary(null)} />
+        <SettingsSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+        <RMCalcSheet open={calcOpen} onClose={() => setCalcOpen(false)} />
+      </div>
+    </Ctx.Provider>
+  );
+}
+
+function ElapsedResume({ start }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return <span className="tnum font-bold">{fmtClock((Date.now() - start) / 1000)}</span>;
+}
+
+/* ---- mount (added for standalone / GitHub Pages build) ---- */
+import { createRoot } from "react-dom/client";
+createRoot(document.getElementById("root")).render(React.createElement(App));
+  </script>
+</body>
+</html>
