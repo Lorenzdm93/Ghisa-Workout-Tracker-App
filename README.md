@@ -12,7 +12,7 @@
 
 <p align="center"><b>GHISA</b> is a fast, mobile-first workout tracker built for one-thumb logging.<br/>No accounts, no build step, no server — your data lives on your device.</p>
 
-<p align="center"><a href="https://lorenzdm93.github.io/Ghisa-Workout-Tracker-App/"><b>▶ Live demo</b></a> · replace <code>YOUR-USERNAME</code> after you deploy</p>
+<p align="center"><a href="https://lorenzdm93.github.io/Ghisa-Workout-Tracker-App/"><b>▶ Live demo</b></a> 
 
 ---
 
